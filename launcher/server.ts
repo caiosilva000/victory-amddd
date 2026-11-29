@@ -265,8 +265,9 @@ const markPrebuilt = () => {
   }
 };
 
-// The shaders, then the pipelines earlier runs drew, then every other
-// translated shader's: one process, one log. `warm` resumes from warm-done.txt.
+// The shaders, then the pipelines earlier runs drew: one process, one log.
+// The every-pipeline warm is a Workshop click of its own: 80,557 of them here
+// at about 11 a second is two hours, and Play does not wait for that.
 const prebuildChainArgv = () => {
   const quote = (path: string) => `'${path.replace(/'/g, "''")}'`;
   const exe = quote(buildExeNow());
@@ -276,7 +277,7 @@ const prebuildChainArgv = () => {
     "-ExecutionPolicy",
     "Bypass",
     "-Command",
-    `& ${exe} shaders --jobs 10; if ($LASTEXITCODE -eq 0) { & ${exe} warm --used --jobs 8; & ${exe} warm --jobs 8 }`,
+    `& ${exe} shaders --jobs 10; if ($LASTEXITCODE -eq 0) { & ${exe} warm --used --jobs 8 }`,
   ];
 };
 

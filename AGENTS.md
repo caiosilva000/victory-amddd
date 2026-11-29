@@ -48,6 +48,9 @@ Settings → **Record pipelines** makes Play pass `-Record`, and `Workshop → W
 pipelines` (and `prebuild-shaders.cmd`) runs `victory warm --used` over what a
 recorded run wrote down, then `victory warm` over every other translated
 shader, so play compiles none of them live. Both resume from `warm-done.txt`.
+The every-pipeline pass is ~80,000 pipelines here at about 11 a second, so it
+is the terminal script's and the Workshop button's job, not Play's: Play's own
+prebuild does the shaders and `warm --used` only, and does not wait for it.
 Keep the recorded pipeline book with the cache, not in this repository.
 
 The memory stack lives in `memory-stack/` (patches + the author's docs + `PORTED.md`).
