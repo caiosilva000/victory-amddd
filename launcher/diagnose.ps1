@@ -10,6 +10,9 @@ param(
     [switch]$NoFrameGen,
     [int]$PopFrom = 10,
     [int]$PopTo = 600,
+    # Switches for this session only, "K=V;K=V" (e.g. "VICTORY_TREE_FIX=1").
+    # Used to make one session per picture setting and compare the logs.
+    [string]$Switches = '',
     [string]$OutDir = '',
     [switch]$Plan
 )
@@ -77,6 +80,8 @@ if ($Mode -eq 'optimized') {
 # handed to powershell.exe as a command line (a hashtable would not).
 $set = "VICTORY_POP_WATCH=$PopFrom-$PopTo;VICTORY_POP_FOLDER=$popFolder"
 if ($NoFrameGen) { $set = "VICTORY_FRAMEGEN=0;$set" }
+if ($Switches) { $set = "$Switches;$set" }
+Write-Host "switches   $set"
 $childArgs += @('-Set', $set)
 # powershell.exe is handed a command line, so an argument with a space needs
 # the quotes itself.
