@@ -809,6 +809,23 @@ pub(crate) fn page_written(at: usize, len: usize) {
 /// texture pass last took the ranges ([`remapped`]).
 static REMAPPED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 
+/// How many ranges of title memory, and how many slots, one pass may make due
+/// from them (`VICTORY_HEAP_TEX_DUE_CAP`; 0 or unset: no cap, as before).
+///
+/// A scene change maps, unmaps or writes a region of title memory under
+/// thousands of the heap's placed textures, and every range of it was taken
+/// by the pass that recorded that frame: in the session of 2026-11-29
+/// (`run-optimized-20261129-172744`, 16:37:52) one pass made 17,593 slots due
+/// at once against 1,171 in the lines around it, and 4.7 s went into that
+/// frame. With a cap the rest of the ranges wait for the passes after it,
+/// and the slots it does make due are spread over as many frames.
+fn due_cap() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("VICTORY_HEAP_TEX_DUE_CAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+    })
+}
+
 /// The lowest start and the highest end of any span of [`Spans`] so far
 /// (the start is `u64::MAX` until there is one): what the runtime does to
 /// memory outside is none of the texture pass's business.
@@ -1913,6 +1930,15 @@ impl HostHeap {
             return 0;
         }
         join(&mut ranges);
+        // What a cap does not take waits for the passes after this one
+        // (`due_cap`), before the ranges that arrive meanwhile.
+        let cap = due_cap();
+        if cap > 0 && ranges.len() > cap {
+            let mut waiting = REMAPPED.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kept = ranges.split_off(cap);
+            kept.append(&mut waiting);
+            *waiting = kept;
+        }
         let mut slots: Vec<u32> = {
             let placed = self.placed.lock().unwrap_or_else(|e| e.into_inner());
             ranges.iter().flat_map(|&(start, end)| placed.slots_in(start, end)).collect()
@@ -1921,8 +1947,11 @@ impl HostHeap {
         slots.dedup();
         slots.retain(|&slot| !self.tabled_lately(slot, frame));
         let mut textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
-        for &slot in &slots {
-            textures.changed(slot, frame, frame + 1);
+        for (n, &slot) in slots.iter().enumerate() {
+            // A storm of them is spread over the frames after this one, as
+            // many a frame as the cap allows (`due_cap`).
+            let at = if cap > 0 { frame + 1 + (n / cap) as u64 } else { frame + 1 };
+            textures.changed(slot, frame, at);
         }
         STALE[3].fetch_add(slots.len() as u64, Relaxed);
         slots.len()
@@ -1946,8 +1975,10 @@ impl HostHeap {
         slots.dedup();
         slots.retain(|&slot| !self.tabled_lately(slot, frame));
         let mut textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
-        for &slot in &slots {
-            textures.changed(slot, frame, frame + 1);
+        let cap = due_cap();
+        for (n, &slot) in slots.iter().enumerate() {
+            let at = if cap > 0 { frame + 1 + (n / cap) as u64 } else { frame + 1 };
+            textures.changed(slot, frame, at);
         }
         slots.len()
     }

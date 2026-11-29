@@ -612,6 +612,139 @@ pub(crate) static HEAP_BUFFER_MICROS: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "diagnostics")]
 pub(crate) static HEAP_SPLIT: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// Of the pass over the textures picked by index, nanoseconds since the last
+/// frame line, by stage ([`PassClock::stage`]).
+#[cfg(feature = "diagnostics")]
+pub(crate) static HEAP_TEX_SPLIT: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+/// The longest single pass over the textures picked by index since the last
+/// frame line, in microseconds.
+#[cfg(feature = "diagnostics")]
+pub(crate) static HEAP_TEX_WORST_US: AtomicU64 = AtomicU64::new(0);
+
+/// The milliseconds one pass over the textures picked by index may take
+/// (`VICTORY_HEAP_TEX_BUDGET_MS`; unset or 0: no budget, as before).
+///
+/// The pass runs on the thread that records the frame, so a pass that takes
+/// seconds is a frame that takes seconds: 4,746 ms of one frame in the
+/// session of 2026-11-29 (`run-optimized-20261129-172744`, 16:37:52), where a
+/// remap of title memory made 17,593 slots due at once against 1,171 in the
+/// lines around it. What the budget leaves undone stays due and is looked at
+/// by the passes after it, which is where the queue already leaves it when
+/// the card has no room.
+fn heap_tex_budget() -> Option<std::time::Duration> {
+    static MS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let ms = *MS.get_or_init(|| {
+        std::env::var("VICTORY_HEAP_TEX_BUDGET_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+    });
+    ms.map(std::time::Duration::from_millis)
+}
+
+/// The milliseconds after which one pass over the textures picked by index is
+/// told of (`VICTORY_HEAP_TEX_WARN_MS`, 50).
+#[cfg(feature = "diagnostics")]
+fn heap_tex_warn_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        std::env::var("VICTORY_HEAP_TEX_WARN_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(50)
+    })
+}
+
+/// Where one pass over the textures picked by index spent its time, and what
+/// is left of its budget.
+///
+/// The pass's single number (the third part of "the pass over the heap's
+/// views") said 4,746 ms of one frame in the session of 2026-11-29 and named
+/// no stage of it; these say which.
+struct PassClock {
+    began: std::time::Instant,
+    budget: Option<std::time::Duration>,
+    #[cfg(feature = "diagnostics")]
+    last: std::time::Instant,
+    #[cfg(feature = "diagnostics")]
+    split: [u64; 7],
+    #[cfg(feature = "diagnostics")]
+    used: usize,
+}
+
+impl PassClock {
+    fn new() -> PassClock {
+        let now = std::time::Instant::now();
+        PassClock {
+            began: now,
+            budget: heap_tex_budget(),
+            #[cfg(feature = "diagnostics")]
+            last: now,
+            #[cfg(feature = "diagnostics")]
+            split: [0; 7],
+            #[cfg(feature = "diagnostics")]
+            used: 0,
+        }
+    }
+
+    /// Notes the stage just done: 0 the slots given room again, 1 the ranges
+    /// the runtime remapped, 2 the textures filled short, 3 the views made
+    /// again and the flips, 4 the levels waiting, 5 the due list, 6 the
+    /// uploading of it.
+    fn stage(&mut self) {
+        #[cfg(feature = "diagnostics")]
+        {
+            let now = std::time::Instant::now();
+            if let Some(at) = self.split.get_mut(self.used) {
+                *at = (now - self.last).as_nanos() as u64;
+            }
+            self.used += 1;
+            self.last = now;
+        }
+    }
+
+    /// Whether the pass has spent its budget (never, without one).
+    fn spent(&self) -> bool {
+        self.budget.is_some_and(|budget| self.began.elapsed() >= budget)
+    }
+
+    /// What is left of the budget, for the uploads that follow.
+    fn left(&self) -> Option<std::time::Duration> {
+        self.budget.map(|budget| budget.saturating_sub(self.began.elapsed()))
+    }
+
+    /// Adds the stages to the frame line's and says so when the pass took
+    /// longer than it may.
+    fn finish(&self, due: usize) {
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = due;
+        #[cfg(feature = "diagnostics")]
+        {
+            for (sum, took) in HEAP_TEX_SPLIT.iter().zip(self.split) {
+                sum.fetch_add(took, Ordering::Relaxed);
+            }
+            let took = self.began.elapsed();
+            HEAP_TEX_WORST_US.fetch_max(took.as_micros() as u64, Ordering::Relaxed);
+            if took.as_millis() as u64 >= heap_tex_warn_ms() {
+                static LAST: AtomicU64 = AtomicU64::new(0);
+                let now = crate::host::now_ms();
+                if now.saturating_sub(LAST.swap(now, Ordering::Relaxed)) >= 1000 {
+                    tracing::warn!(
+                        ms = took.as_millis() as u64,
+                        due,
+                        room = self.split[0] / 1_000_000,
+                        remapped = self.split[1] / 1_000_000,
+                        short = self.split[2] / 1_000_000,
+                        views = self.split[3] / 1_000_000,
+                        waiting = self.split[4] / 1_000_000,
+                        listed = self.split[5] / 1_000_000,
+                        uploads = self.split[6] / 1_000_000,
+                        budget_ms = self.budget.map_or(0, |b| b.as_millis() as u64),
+                        "a pass over the textures picked by index took the frame (its stages, in ms)"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Passes after which every buffer slot of the heap was looked at again.
 const HEAP_ROUND: u64 = 16;
 
@@ -2549,6 +2682,7 @@ impl State {
             return true;
         }
         let memory = crate::host::host().and_then(|h| h.video_memory());
+        let mut clock = PassClock::new();
         // `VICTORY_TEXTURE_STAGE_MB` sets it: a backlog of tens of thousands of
         // textures (a scene's first minutes) then drains in fewer frames.
         static PER_FRAME_MB: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
@@ -2599,26 +2733,40 @@ impl State {
         if room || fills_without_room() > 0 {
             host.texture_slots_room(frame);
         }
+        clock.stage();
         // Slots whose texture's memory the runtime mapped, unmapped or
-        // wrote since the last pass are due again.
+        // wrote since the last pass are due again. (This one is never left
+        // out: the ranges it takes would only pile up for a later pass. It
+        // is the one a remap of a whole scene runs long on, so it takes its
+        // ranges in bounds of its own — `descriptor::host::due_cap`.)
         host.texture_slots_remapped(frame);
         let baking = crate::texture::BAKING.get();
         if baking {
             host.texture_slots_bake_written(frame);
         }
-        host.texture_slots_short(frame);
+        clock.stage();
+        // The rest only make slots due that are already queued: one left out
+        // of a pass past its budget is looked at by the pass after it.
+        if !clock.spent() {
+            host.texture_slots_short(frame);
+        }
+        clock.stage();
         // The slots of textures whose first level with memory (levels on
         // demand), or whose host copy for one with more levels, changed since
         // the last pass are made again from it; those whose new view's upload
         // has run are made from that.
-        host.texture_views_remade();
-        host.texture_slots_flip();
+        if !clock.spent() {
+            host.texture_views_remade();
+            host.texture_slots_flip();
+        }
+        clock.stage();
         // And with room, the textures whose upload left a held level
         // without the card's memory are uploaded again (with the fills'
         // coffer, as above, they are brought up to date with no room).
-        if room || fills_without_room() > 0 {
+        if !clock.spent() && (room || fills_without_room() > 0) {
             host.texture_slots_waiting(frame);
         }
+        clock.stage();
         let required = PASS_BUDGET.get().is_some_and(|(_, _, bake)| bake);
         let (mut due, census) = host.texture_slots_due(frame, if baking { 1 << 16 } else { 4096 });
         // (Those that are due later after all that are due.)
@@ -2630,6 +2778,7 @@ impl State {
             let (ahead, _) = host.texture_slots_due(frame + BAKE_AHEAD[usize::from(again)], 1 << 16);
             due.extend(ahead.into_iter().filter(|(index, _)| !known.contains(index)));
         }
+        clock.stage();
         HEAP_TEXTURES_WAITING.store(census[0], Ordering::Relaxed);
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
@@ -2696,13 +2845,18 @@ impl State {
             )
         };
 
+        // The pass's own budget, where one is set, caps its uploads too.
+        let span = match clock.left() {
+            Some(left) => span.min(left),
+            None => span,
+        };
         let began = std::time::Instant::now();
         if sync.is_none() {
             BAKE_SERVED.store(0, Ordering::Relaxed);
         }
         let mut served = true;
         for (index, write) in due {
-            if SPENT.load(Ordering::Relaxed) >= bytes_at_most || began.elapsed() > span {
+            if SPENT.load(Ordering::Relaxed) >= bytes_at_most || began.elapsed() > span || clock.spent() {
                 served = false;
                 break;
             }
@@ -3096,6 +3250,8 @@ impl State {
                 None => host.texture_slot_done(index, write, again),
             }
         }
+        clock.stage();
+        clock.finish(on_time);
         if sync.is_none() && baking && served {
             BAKE_SERVED.store(host.texture_news().0 + 1, Ordering::Relaxed);
         }

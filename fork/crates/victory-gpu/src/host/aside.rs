@@ -21,18 +21,60 @@ pub(crate) struct Coming(Mutex<Option<Vec<Refresh>>>, std::sync::Condvar);
 /// Since the last frame line: microseconds lists waited at their close.
 pub(crate) static WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The milliseconds a list's close waits for the pass beside it
+/// (`VICTORY_HEAP_PASS_DEADLINE_MS`; unset or 0: as long as it takes, as
+/// before).
+///
+/// At the close the pass's refreshes are put among the list's steps, so the
+/// list waits for them: 292.6 ms of one frame in the session of 2026-11-29
+/// (`run-optimized-20261129-172744`, 16:29:04), behind a pass the recording
+/// threads were keeping off the CPU. With a deadline a pass that is not done
+/// gives this list nothing, and the copies it would have brought up to date
+/// are a frame late — the same shortcut `heap_buffers` already takes ("what
+/// the title writes into such buffers between lists of one frame is seen a
+/// frame late"). A stall of hundreds of a millisecond is traded for a frame
+/// of the view before.
+fn deadline() -> Option<std::time::Duration> {
+    static MS: OnceLock<Option<u64>> = OnceLock::new();
+    let ms = *MS.get_or_init(|| {
+        std::env::var("VICTORY_HEAP_PASS_DEADLINE_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+    });
+    ms.map(std::time::Duration::from_millis)
+}
+
 impl Coming {
     /// What was found.
     pub(crate) fn wait(&self) -> Vec<Refresh> {
         let began = std::time::Instant::now();
         let _waiting = crate::timeline::span("a list's close waits for the heap's views");
         let mut found = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let limit = deadline();
         loop {
             if let Some(found) = found.take() {
                 WAITED.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
                 return found;
             }
-            found = self.1.wait(found).unwrap_or_else(|e| e.into_inner());
+            found = match limit {
+                Some(limit) => {
+                    let (found, waited) = self.1.wait_timeout(found, limit).unwrap_or_else(|e| e.into_inner());
+                    if found.is_none() && waited.timed_out() {
+                        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        let now = crate::host::now_ms();
+                        if now.saturating_sub(LAST.swap(now, Ordering::Relaxed)) >= 1000 {
+                            tracing::warn!(
+                                ms = limit.as_millis() as u64,
+                                "a list's close stopped waiting for the pass beside it: its refreshes are a frame late"
+                            );
+                        }
+                        return Vec::new();
+                    }
+                    found
+                }
+                None => self.1.wait(found).unwrap_or_else(|e| e.into_inner()),
+            };
         }
     }
 

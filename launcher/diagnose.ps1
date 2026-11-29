@@ -128,6 +128,24 @@ if ($times.Count) {
     Write-Host ("frame time  {0} samples: median {1:N1} ms, p90 {2:N1} ms, worst {3:N1} ms" -f `
         $times.Count, $median, $p90, ($sorted[-1]))
 }
+# What a player feels: the frames that stood out. Over 50 ms is a hitch, over
+# 100 ms a visible stop. The five worst are named with the second they fell on,
+# so the log can be looked at where it happened.
+$timed = [regex]::Matches($text, '([0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]+Z[^\r\n]*?(\d+\.\d+) ms/frame')
+$at = @($timed | ForEach-Object { [pscustomobject]@{ At = $_.Groups[1].Value; Ms = [double]$_.Groups[2].Value } })
+if ($at.Count) {
+    $hitches = @($at | Where-Object { $_.Ms -gt 50 })
+    $stops = @($at | Where-Object { $_.Ms -gt 100 })
+    Write-Host ("stutters    {0} windows over 50 ms, {1} over 100 ms, of {2}" -f $hitches.Count, $stops.Count, $at.Count)
+    foreach ($w in ($at | Sort-Object Ms -Descending | Select-Object -First 5)) {
+        Write-Host ("            {0}  {1:N0} ms" -f $w.At, $w.Ms)
+    }
+}
+$made = [regex]::Matches($text, 'dropped ([\d.]+)/frame without a host pipeline: being made')
+if ($made.Count) {
+    $peak = ($made | ForEach-Object { [double]$_.Groups[1].Value } | Measure-Object -Maximum).Maximum
+    Write-Host ("pipelines   {0:N0} draws/frame dropped at most while one was being made" -f $peak)
+}
 if ($dropped.Count) {
     $last = [double]$dropped[$dropped.Count - 1].Groups[1].Value
     Write-Host ("drops       last reported {0:N0} draws/frame without a host pipeline (being made)" -f $last)

@@ -7977,6 +7977,20 @@ fn split_line(frames: f64) {
         h[2],
         aside::WAITED.swap(0, Ordering::Relaxed) as f64 / 1e3 / frames,
     );
+    let t: Vec<f64> = crate::draw::HEAP_TEX_SPLIT.iter().map(|n| n.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames).collect();
+    tracing::info!(
+        "the pass over the textures picked by index per frame, by stage: {:.1} ms room, {:.1} remapped, {:.1} short, {:.1} views and flips, \
+         {:.1} waiting, {:.1} due list, {:.1} uploads (VICTORY_HEAP_TEX_BUDGET_MS, VICTORY_HEAP_TEX_DUE_CAP); the longest pass since the last \
+         line {:.1} ms (VICTORY_HEAP_TEX_WARN_MS, VICTORY_HEAP_PASS_DEADLINE_MS)",
+        t[0],
+        t[1],
+        t[2],
+        t[3],
+        t[4],
+        t[5],
+        t[6],
+        crate::draw::HEAP_TEX_WORST_US.swap(0, Ordering::Relaxed) as f64 / 1e3,
+    );
 }
 
 /// Whether a submission's refreshes of host copies run on several threads,
