@@ -44,10 +44,11 @@ passed as `VICTORY_GAME_DIR`. Until something is saved, the launcher uses
 turn the button into a README step.
 
 Pipelines still being made are what make a frame lose and regain its draws:
-Settings → **Record pipelines** makes Play pass `-Record`, `Workshop → Warm
+Settings → **Record pipelines** makes Play pass `-Record`, and `Workshop → Warm
 pipelines` (and `prebuild-shaders.cmd`) runs `victory warm --used` over what a
-recorded run wrote down. Keep the recorded pipeline book with the cache, not in
-this repository.
+recorded run wrote down, then `victory warm` over every other translated
+shader, so play compiles none of them live. Both resume from `warm-done.txt`.
+Keep the recorded pipeline book with the cache, not in this repository.
 
 The memory stack lives in `memory-stack/` (patches + the author's docs + `PORTED.md`).
 Its switches stay off in the runtime; Settings → Memory stack makes Play pass

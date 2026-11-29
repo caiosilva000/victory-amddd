@@ -150,9 +150,10 @@ const runArgv = (mode: Mode, exe: string) => [
 
 const prebuildArgv = () => [buildExeNow(), "shaders", "--jobs", "10"];
 
-// The pipelines a recorded run wrote down, made ahead of the next run: what
-// stops a frame from dropping the draws whose pipeline is still being made.
-const warmArgv = () => [buildExeNow(), "warm", "--used", "--jobs", "8"];
+// The pipelines a recorded run wrote down, then every other translated
+// shader's, made ahead of the next run: what stops a frame from dropping the
+// draws whose pipeline is still being made (geometry blinking in and out).
+const warmArgv = () => [buildExeNow(), "warm", "--jobs", "8"];
 
 // Byte for byte the command the README gives, so the button and a terminal agree.
 const BUILD_ARGV = ["cargo", "build", "--locked", "--profile", "diag", "-p", "victory", "--features", "diagnostics"];
@@ -264,7 +265,8 @@ const markPrebuilt = () => {
   }
 };
 
-// The shaders, then the pipelines earlier runs drew: one process, one log.
+// The shaders, then the pipelines earlier runs drew, then every other
+// translated shader's: one process, one log. `warm` resumes from warm-done.txt.
 const prebuildChainArgv = () => {
   const quote = (path: string) => `'${path.replace(/'/g, "''")}'`;
   const exe = quote(buildExeNow());
@@ -274,7 +276,7 @@ const prebuildChainArgv = () => {
     "-ExecutionPolicy",
     "Bypass",
     "-Command",
-    `& ${exe} shaders --jobs 10; if ($LASTEXITCODE -eq 0) { & ${exe} warm --used --jobs 8 }`,
+    `& ${exe} shaders --jobs 10; if ($LASTEXITCODE -eq 0) { & ${exe} warm --used --jobs 8; & ${exe} warm --jobs 8 }`,
   ];
 };
 
