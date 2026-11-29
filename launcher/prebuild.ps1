@@ -86,9 +86,13 @@ try {
         Write-Host "=== Pass $pass of $Passes - translating every shader into the cache ($Jobs threads) ===" -ForegroundColor Cyan
         # Its error output goes to a file as well: a silent exit is what the
         # launcher's log kept (device ready, then nothing), so say what it was.
+        # The runtime warns on stderr (the GPU timeout setting); with 'Stop' that
+        # warning ended this script as an error, which is the exit 1 to diagnose.
         $errFile = Join-Path $env:TEMP "gl79-shaders-$PID-$pass.err.txt"
+        $ErrorActionPreference = 'Continue'
         & $exe shaders --jobs $Jobs 2> $errFile
         $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
         if ($code -eq 0) { $ok = $true; break }
         Write-Host "Pass $pass stopped with code $code. Starting again: shaders already cached are skipped." -ForegroundColor Yellow
         $first = $null
