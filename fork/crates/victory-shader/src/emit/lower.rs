@@ -1117,18 +1117,21 @@ thread_local! {
 /// `VICTORY_WAVE_OWN_BITS=0`: a wave OR where not every lane runs is refused as before
 /// ([`super::own_bits`]).
 /// The floats of colour exports and of typed stores go through
-/// [`Lower::nan_guard`] (from willy's build, after Neptune-VE), unless
-/// `VICTORY_NAN_GUARD=0`; the shader cache keys on the switch, as on every
-/// `VICTORY_*` switch the translator reads ([`super::switch_values`]). With
-/// it, blotched, painted-looking walls and skin came out smooth there at the
-/// same frame rate.
+/// [`Lower::nan_guard`] (from willy's build, after Neptune-VE) with
+/// `VICTORY_NAN_GUARD=1`; off by default. It rewrites every pixel shader, so
+/// turning it on translates the whole cache again; the shader cache keys on
+/// the switch, as on every `VICTORY_*` switch the translator reads
+/// ([`super::switch_values`]). With it, blotched, painted-looking walls and
+/// skin came out smooth in that fork at the same frame rate. Here it was
+/// turned on without a run measuring it, and the pipelines the retranslation
+/// invalidated are what a frame then built while it drew.
 fn nan_guard_on() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_NAN_GUARD.get() {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD").is_some_and(|v| v == "1"))
 }
 
 #[cfg(test)]
