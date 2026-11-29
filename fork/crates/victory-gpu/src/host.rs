@@ -4218,10 +4218,20 @@ fn read_backs(list: &HostList) {
 fn picture_switches_once() {
     static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
-        let guard = if std::env::var("VICTORY_NAN_GUARD").as_deref() == Ok("0") {
-            "off"
-        } else {
+        let guard = if std::env::var("VICTORY_NAN_GUARD").as_deref() == Ok("1") {
             "on"
+        } else {
+            "off"
+        };
+        let reread = if crate::descriptor::host::tabled_reread() {
+            "at its next read"
+        } else {
+            "after 8 frames"
+        };
+        let tree = if crate::indirect::tree_budget_bits() == 30 {
+            "2^30"
+        } else {
+            "2^27"
         };
         let e5 = if std::env::var("VICTORY_E5_TARGETS").as_deref() == Ok("r11g11b10") {
             "R11G11B10_FLOAT"
@@ -4230,7 +4240,7 @@ fn picture_switches_once() {
         };
         let set = |name: &str| std::env::var(name).unwrap_or_else(|_| "unset".to_string());
         tracing::info!(
-            "picture switches: NaN guard {guard}, E5 stand-in {e5}, ambient reflections at {} of the local estimate (turns {}), screen reflections {}",
+            "picture switches: NaN guard {guard}, E5 stand-in {e5}, table rewrites {reread}, list budget {tree}, ambient reflections at {} of the local estimate (turns {}), screen reflections {}",
             set("VICTORY_AMBIENT_REFLECT"),
             set("VICTORY_AMBIENT_REFLECT_TURNS"),
             set("VICTORY_REFLECT_SCREEN")

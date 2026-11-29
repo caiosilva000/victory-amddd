@@ -24,7 +24,8 @@
 //! When a count buffer is given, threads at or past `min(max, count)` return
 //! immediately without charging the list's budget or reading uninitialized
 //! tail slots. Each list has a budget (2^27 vertex instances or threads,
-//! groups counted as 64 threads, mesh groups as 128): active records past it
+//! 2^30 with `VICTORY_TREE_FIX=1`; groups counted as 64 threads, mesh groups
+//! as 128): active records past it
 //! run empty, saturating without 32-bit wraparound so a list of thousands of
 //! garbage records cannot run for seconds either.
 //!
@@ -61,7 +62,7 @@ RWByteAddressBuffer dst_args : register(u0);
 // The list's work so far (vertex instances, threads): past the budget,
 // records run empty.
 RWByteAddressBuffer budget : register(u1);
-static const uint BUDGET = 1u << 27;
+static const uint BUDGET = 1u << BUDGET_BITS;
 // The vertices or indices an instance from which a draw record runs empty.
 static const uint MOST_DRAW = 1u << 23;
 // Groups of one dispatch; more run empty.
@@ -301,12 +302,35 @@ fn rest() -> u32 {
     u32::from(std::env::var("VICTORY_INDIRECT_REST").is_ok_and(|v| v == "1"))
 }
 
+/// Whether each list's hang budget is 2^30 instead of 2^27
+/// (`VICTORY_TREE_FIX=1`; off by default). KLBF Lab's switch of that name:
+/// trees and plants stop blinking in and out of a list whose budget the
+/// title's own records spend. It is still a hang guard, only a looser one.
+fn tree_fix() -> bool {
+    std::env::var_os("VICTORY_TREE_FIX").is_some_and(|v| v == "1")
+}
+
+/// The `BUDGET` exponent the clamp is compiled with.
+fn budget_bits(tree: bool) -> u32 {
+    if tree { 30 } else { 27 }
+}
+
+/// [`budget_bits`] for this run.
+pub(crate) fn tree_budget_bits() -> u32 {
+    budget_bits(tree_fix())
+}
+
 /// The clamp compiled from `source` (ours, or in the benchmark the one it
 /// replaced).
 fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp> {
     #[cfg(feature = "diagnostics")]
     let batched = source == batch::SOURCE;
-    let source = &format!("#define WIDEST {}u\n#define REST {}\n{source}", widest(amd(device)), rest());
+    let source = &format!(
+        "#define WIDEST {}u\n#define REST {}\n#define BUDGET_BITS {}u\n{source}",
+        widest(amd(device)),
+        rest(),
+        tree_budget_bits()
+    );
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     // SAFETY: the source and names live through the call; out pointers ours.
@@ -636,6 +660,16 @@ pub(crate) mod tests {
     use windows::Win32::Graphics::Dxgi::*;
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
     use windows::core::Interface;
+
+    /// The list's hang budget is 2^27, or 2^30 with `VICTORY_TREE_FIX=1`
+    /// (KLBF Lab's switch: a budget the title's own records spend is what
+    /// made trees and plants blink out of a list).
+    #[test]
+    fn the_list_budget_follows_the_tree_switch() {
+        assert_eq!(budget_bits(false), 27);
+        assert_eq!(budget_bits(true), 30);
+        assert!(SOURCE.contains("1u << BUDGET_BITS"));
+    }
 
     const WORKER_CS: &str = r#"
 #define RS "UAV(u0)"

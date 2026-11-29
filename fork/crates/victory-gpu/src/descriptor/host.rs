@@ -920,6 +920,22 @@ fn tabled_out() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_TABLED_TEXTURES").is_none_or(|v| v != "1"))
 }
 
+/// Whether a table's slot the title rewrites after this frame's read is due
+/// at its next read instead of [`TABLED_GRACE`] frames later
+/// (`VICTORY_TABLED_REREAD=1`; off by default). KLBF Lab's switch of that
+/// name, from foxhound: the 8 frames were the slot showing its old contents
+/// after it was rewritten.
+pub(crate) fn tabled_reread() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TABLED_REREAD").is_some_and(|v| v == "1"))
+}
+
+/// The frame a rewritten table slot is due: itself with [`tabled_reread`],
+/// [`TABLED_GRACE`] frames on as before without it.
+fn tabled_due(frame: u64, reread: bool) -> u64 {
+    if reread { frame } else { frame + TABLED_GRACE }
+}
+
 /// What the queue of textures picked by index knows of a title slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Waiting {
@@ -2635,7 +2651,7 @@ impl HostHeap {
         if texture && !read_now {
             let due = if lately && !seen {
                 TABLED_WRITES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                frame + TABLED_GRACE
+                tabled_due(frame, tabled_reread())
             } else {
                 0
             };
@@ -4875,6 +4891,16 @@ mod tests {
         assert_eq!(view(5, u32::MAX, 5.5), (2, u32::MAX, 2.5));
         // (Two levels the copy has not.)
         assert_eq!(view(1, 4, 0.0), (0, 2, 0.0));
+    }
+
+    /// A table's slot rewritten after this frame's read waits `TABLED_GRACE`
+    /// frames, or none with `VICTORY_TABLED_REREAD=1` (KLBF Lab: refreshed at
+    /// its next read there).
+    #[test]
+    fn a_rewritten_table_slot_is_due_at_its_next_read_with_the_switch() {
+        assert_eq!(tabled_due(100, false), 100 + TABLED_GRACE);
+        assert_eq!(tabled_due(100, true), 100);
+        assert!(TABLED_GRACE > 0, "the grace the switch removes");
     }
 
     /// 2D textures and arrays have a neutral stand-in, others a null view.
